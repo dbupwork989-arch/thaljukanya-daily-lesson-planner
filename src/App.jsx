@@ -25,6 +25,94 @@ const blank = {
   homework:''
 }
 
+// फोटोको साइज घटाउने
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    const objectUrl = URL.createObjectURL(file)
+
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+
+      let width = image.width
+      let height = image.height
+      const maxDimension = 1500
+
+      if (width > maxDimension || height > maxDimension) {
+        const ratio = maxDimension / Math.max(width, height)
+        width = Math.round(width * ratio)
+        height = Math.round(height * ratio)
+      }
+
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+
+      const context = canvas.getContext('2d')
+
+      if (!context) {
+        reject(new Error('फोटो तयार गर्न सकिएन।'))
+        return
+      }
+
+      // पारदर्शी फोटो भए सेतो पृष्ठभूमि बनाउने
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, width, height)
+      context.drawImage(image, 0, 0, width, height)
+
+      const qualities = [0.78, 0.68, 0.58, 0.48]
+      let index = 0
+
+      function makeBlob() {
+        canvas.toBlob(blob => {
+          if (!blob) {
+            reject(new Error('फोटो सानो बनाउन सकिएन।'))
+            return
+          }
+
+          if (blob.size > 800 * 1024 && index < qualities.length - 1) {
+            index++
+            makeBlob()
+            return
+          }
+
+          if (blob.size > 800 * 1024) {
+            reject(new Error('एउटा फोटोको साइज घटाउन सकिएन। सानो फोटो छान्नुहोस्।'))
+            return
+          }
+
+          const compressedFile = new File(
+            [blob],
+            file.name.replace(/\.[^/.]+$/, '') + '.jpg',
+            { type: 'image/jpeg' }
+          )
+
+          resolve(compressedFile)
+        }, 'image/jpeg', qualities[index])
+      }
+
+      makeBlob()
+    }
+
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error('फोटो खोल्न सकिएन। अर्को फोटो छान्नुहोस्।'))
+    }
+
+    image.src = objectUrl
+  })
+}
+
+// फाइललाई Base64 मा बदल्ने
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('फाइल पढ्न सकिएन।'))
+    reader.readAsDataURL(file)
+  })
+}
+
 export default function App() {
   const [session,setSession] = useState(null)
   const [email,setEmail] = useState('')
@@ -34,7 +122,7 @@ export default function App() {
   const [plans,setPlans] = useState([])
   const [message,setMessage] = useState('')
   const [editing,setEditing] = useState(null)
-  const [bookFile,setBookFile] = useState(null)
+  const [bookFiles,setBookFiles] = useState([])
   const [generating,setGenerating] = useState(false)
 
   useEffect(() => {
@@ -79,14 +167,11 @@ export default function App() {
     if(error) setMessage(error.message)
   }
 
-  async function generateLesson() {
-    if(!bookFile) {
-      setMessage('पहिले पाठ्यपुस्तकको PDF वा फोटो छान्नुहोस्।')
-      return
-    }
+  function selectFiles(fileList) {
+    const selected = Array.from(fileList || [])
 
-    if(bookFile.size > 4 * 1024 * 1024) {
-      setMessage('४ MB सम्मको फाइल मात्र अपलोड गर्नुहोस्।')
+    if(selected.length === 0) {
+      setBookFiles([])
       return
     }
 
@@ -97,21 +182,78 @@ export default function App() {
       'image/webp'
     ]
 
-    if(!allowedTypes.includes(bookFile.type)) {
+    if(selected.some(file => !allowedTypes.includes(file.type))) {
       setMessage('PDF, JPG, PNG वा WEBP फाइल मात्र छान्नुहोस्।')
+      setBookFiles([])
+      return
+    }
+
+    const hasPDF = selected.some(file => file.type === 'application/pdf')
+
+    if(hasPDF && selected.length > 1) {
+      setMessage('PDF फाइल एक्लै छान्नुहोस्। धेरै फोटो छान्दा PDF नराख्नुहोस्।')
+      setBookFiles([])
+      return
+    }
+
+    if(!hasPDF && selected.length > 5) {
+      setMessage('एकपटकमा बढीमा ५ वटा फोटो मात्र छान्नुहोस्।')
+      setBookFiles([])
+      return
+    }
+
+    if(hasPDF && selected[0].size > 3.5 * 1024 * 1024) {
+      setMessage('PDF फाइल ३.५ MB भन्दा सानो हुनुपर्छ।')
+      setBookFiles([])
+      return
+    }
+
+    setBookFiles(selected)
+    setMessage(
+      hasPDF
+        ? 'PDF छानियो। अब AI पाठयोजना बनाउन सक्नुहुन्छ।'
+        : `${selected.length} वटा फोटो छानिए। अब AI पाठयोजना बनाउन सक्नुहुन्छ।`
+    )
+  }
+
+  async function generateLesson() {
+    if(bookFiles.length === 0) {
+      setMessage('पहिले पाठ्यपुस्तकको PDF वा फोटो छान्नुहोस्।')
       return
     }
 
     setGenerating(true)
-    setMessage('पुस्तक पढेर AI ले पाठयोजना तयार गर्दैछ। कृपया पर्खनुहोस्...')
+    setMessage('फोटो तयार गर्दैछ... कृपया पर्खनुहोस्।')
 
     try {
-      const dataUrl = await new Promise((resolve,reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(reader.result)
-        reader.onerror = () => reject(new Error('फाइल पढ्न सकिएन।'))
-        reader.readAsDataURL(bookFile)
-      })
+      const files = []
+      let totalSize = 0
+
+      for(let i = 0; i < bookFiles.length; i++) {
+        const originalFile = bookFiles[i]
+        let processedFile = originalFile
+
+        if(originalFile.type.startsWith('image/')) {
+          setMessage(`फोटो ${i + 1}/${bookFiles.length} सानो बनाउँदैछ...`)
+          processedFile = await compressImage(originalFile)
+        }
+
+        totalSize += processedFile.size
+
+        if(totalSize > 3.5 * 1024 * 1024) {
+          throw new Error('सबै फोटोको जम्मा साइज ३.५ MB भन्दा कम हुनुपर्छ। कम फोटो छान्नुहोस्।')
+        }
+
+        const dataUrl = await readFile(processedFile)
+
+        files.push({
+          fileName: processedFile.name,
+          mimeType: processedFile.type,
+          fileBase64: dataUrl
+        })
+      }
+
+      setMessage('पुस्तकका सबै पृष्ठ पढेर AI ले पाठयोजना तयार गर्दैछ। कृपया पर्खनुहोस्...')
 
       const response = await fetch('/.netlify/functions/generate-lesson', {
         method:'POST',
@@ -119,9 +261,7 @@ export default function App() {
           'Content-Type':'application/json'
         },
         body:JSON.stringify({
-          fileName:bookFile.name,
-          mimeType:bookFile.type,
-          fileBase64:dataUrl,
+          files,
           grade:form.grade,
           subject:form.subject,
           planDate:form.plan_date,
@@ -150,7 +290,7 @@ export default function App() {
         homework:plan.homework || ''
       }))
 
-      setMessage('AI ले पाठयोजना तयार गर्‍यो। अब जाँच गरेर सुरक्षित गर्नुहोस्।')
+      setMessage('AI ले सबै फोटो पढेर पाठयोजना तयार गर्‍यो। अब जाँच गरेर सुरक्षित गर्नुहोस्।')
 
     } catch(error) {
       setMessage(error.message || 'समस्या भयो। फेरि प्रयास गर्नुहोस्।')
@@ -188,7 +328,7 @@ export default function App() {
         plan_date:new Date().toISOString().slice(0,10)
       })
       setEditing(null)
-      setBookFile(null)
+      setBookFiles([])
       loadData()
     }
   }
@@ -394,23 +534,40 @@ export default function App() {
             </label>
 
             <div className="wide">
-              <h3>📚 पुस्तकबाट AI पाठयोजना बनाउनुहोस्</h3>
-              <p>पाठ्यपुस्तकको PDF वा पृष्ठको फोटो छान्नुहोस् (४ MB सम्म)।</p>
+              <h3>📚 पुस्तकका पृष्ठबाट AI पाठयोजना बनाउनुहोस्</h3>
+              <p>एकैपटक बढीमा ५ वटा फोटो छान्नुहोस्। PDF भने एक्लै छान्नुहोस्।</p>
+              <p>फोटोको साइज आफैँ घट्छ। सबै फाइलको अन्तिम साइज ३.५ MB सम्म हुनुपर्छ।</p>
 
               <input
                 type="file"
                 accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
-                onChange={e=>setBookFile(e.target.files?.[0] || null)}
+                multiple
+                onChange={e=>selectFiles(e.target.files)}
+                disabled={generating}
               />
 
-              {bookFile && (
-                <p>छानिएको फाइल: {bookFile.name}</p>
+              {bookFiles.length > 0 && (
+                <div style={{marginTop:'10px'}}>
+                  <b>छानिएका फाइलहरू ({bookFiles.length})</b>
+                  {bookFiles.map((file,index)=>(
+                    <p key={index}>
+                      {index + 1}. {file.name} · {(file.size / 1024).toFixed(0)} KB
+                    </p>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={()=>setBookFiles([])}
+                    disabled={generating}
+                  >
+                    फाइल हटाउनुहोस्
+                  </button>
+                </div>
               )}
 
               <button
                 type="button"
                 onClick={generateLesson}
-                disabled={generating}
+                disabled={generating || bookFiles.length === 0}
               >
                 {generating ? 'AI ले पाठयोजना बनाउँदैछ...' : '✨ पुस्तकबाट AI पाठयोजना बनाउनुहोस्'}
               </button>
@@ -469,7 +626,7 @@ export default function App() {
                 Object.keys(blank).map(k=>[k,p[k] ?? ''])
               ))
               setEditing(p.id)
-              setBookFile(null)
+              setBookFiles([])
               setMessage('')
             }}>
               Edit
