@@ -163,6 +163,7 @@ export default function App() {
     e.preventDefault()
 
     const {data:{user}} = await supabase.auth.getUser()
+
     if(!user) {
       setMessage('कृपया फेरि Login गर्नुहोस्।')
       return
@@ -202,13 +203,106 @@ export default function App() {
     loadData()
   }
 
-  const fields = [function printPlan(p) {
-  // Print Function को पूरा कोड
-}
+  function printPlan(p) {
+    const printWindow = window.open('', '_blank')
 
-const fields = [
-  // पुरानै fields कोड
-]
+    if(!printWindow) {
+      alert('प्रिन्ट पेज खोल्न अनुमति दिनुहोस्।')
+      return
+    }
+
+    const rows = [
+      ['पिरियड', p.period],
+      ['एकाइ / पाठ', p.unit],
+      ['पाठको शीर्षक', p.lesson_title],
+      ['समय अवधि', p.duration],
+      ['सिकाइ उपलब्धि', p.learning_outcomes],
+      ['शैक्षिक सामग्री', p.materials],
+      ['शिक्षकका क्रियाकलाप', p.teacher_activities],
+      ['विद्यार्थीका क्रियाकलाप', p.student_activities],
+      ['मूल्याङ्कन', p.assessment],
+      ['गृहकार्य', p.homework]
+    ]
+
+    const safe = value => String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="ne">
+      <head>
+        <meta charset="UTF-8">
+        <title>दैनिक पाठयोजना</title>
+        <style>
+          body {
+            font-family: Arial, sans-serif;
+            padding: 25px;
+            line-height: 1.6;
+            color: #111;
+          }
+          h2, h3, p { text-align: center; }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+          }
+          td {
+            border: 1px solid #333;
+            padding: 9px;
+            vertical-align: top;
+            white-space: pre-wrap;
+          }
+          td:first-child {
+            width: 28%;
+            font-weight: bold;
+          }
+          .sign {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 60px;
+          }
+          @media print {
+            body { padding: 0; }
+          }
+        </style>
+      </head>
+      <body>
+        <h2>श्री थलजुकन्या आधारभूत विद्यालय</h2>
+        <p>क्व्होलासोथार गाउँपालिका–९, टक्सार, लमजुङ</p>
+        <h3>दैनिक पाठयोजना</h3>
+        <p>
+          शिक्षक: ${safe(p.teacher_name)} |
+          मिति: ${safe(p.plan_date)} |
+          कक्षा: ${safe(p.grade)} |
+          विषय: ${safe(p.subject)}
+        </p>
+        <table>
+          ${rows.map(([label,value]) => `
+            <tr>
+              <td>${safe(label)}</td>
+              <td>${safe(value)}</td>
+            </tr>
+          `).join('')}
+        </table>
+        <div class="sign">
+          <span>शिक्षकको हस्ताक्षर</span>
+          <span>प्रधानाध्यापकको हस्ताक्षर</span>
+        </div>
+        <script>
+          window.onload = () => window.print()
+        <\/script>
+      </body>
+      </html>
+    `)
+
+    printWindow.document.close()
+  }
+
+  const fields = [
     ['period','पिरियड'],
     ['unit','एकाइ / पाठ'],
     ['lesson_title','पाठको शीर्षक'],
@@ -325,7 +419,6 @@ const fields = [
             {fields.map(([k,l])=>(
               <label className="wide" key={k}>
                 {l}
-
                 {[
                   'learning_outcomes',
                   'materials',
@@ -381,9 +474,11 @@ const fields = [
             }}>
               Edit
             </button>
-<button onClick={()=>printPlan(p)}>
-  🖨️ Print / PDF
-</button>
+
+            <button onClick={()=>printPlan(p)}>
+              🖨️ Print / PDF
+            </button>
+
             <button onClick={()=>remove(p.id)}>
               Delete
             </button>
