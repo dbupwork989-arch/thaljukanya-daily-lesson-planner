@@ -1,5 +1,5 @@
 
-const MODEL = "gemini-2.5-flash";
+const MODEL = "gemini-3.5-flash-lite";
 
 export default async (request) => {
   const headers = { "Content-Type": "application/json" };
