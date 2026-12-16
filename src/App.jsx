@@ -11,10 +11,18 @@ const subjects = ['नेपाली','अङ्ग्रेजी','गणि�
 
 const blank = {
   plan_date: new Date().toISOString().slice(0,10),
-  grade:'१', subject:'नेपाली', period:'', unit:'',
-  lesson_title:'', duration:'', learning_outcomes:'',
-  materials:'', teacher_activities:'', student_activities:'',
-  assessment:'', homework:''
+  grade:'१',
+  subject:'नेपाली',
+  period:'',
+  unit:'',
+  lesson_title:'',
+  duration:'',
+  learning_outcomes:'',
+  materials:'',
+  teacher_activities:'',
+  student_activities:'',
+  assessment:'',
+  homework:''
 }
 
 export default function App() {
@@ -26,12 +34,16 @@ export default function App() {
   const [plans,setPlans] = useState([])
   const [message,setMessage] = useState('')
   const [editing,setEditing] = useState(null)
+  const [bookFile,setBookFile] = useState(null)
+  const [generating,setGenerating] = useState(false)
 
   useEffect(() => {
     supabase.auth.getSession().then(({data}) => setSession(data.session))
+
     const {data:{subscription}} = supabase.auth.onAuthStateChange(
       (_event,s) => setSession(s)
     )
+
     return () => subscription.unsubscribe()
   }, [])
 
@@ -45,6 +57,7 @@ export default function App() {
 
     const {data:p} = await supabase.from('profiles')
       .select('*').eq('id',user.id).maybeSingle()
+
     setProfile(p)
 
     const {data,error} = await supabase.from('lesson_plans')
@@ -56,13 +69,104 @@ export default function App() {
 
   async function login(e) {
     e.preventDefault()
-    const {error} = await supabase.auth.signInWithPassword({email,password})
+    setMessage('')
+
+    const {error} = await supabase.auth.signInWithPassword({
+      email,
+      password
+    })
+
     if(error) setMessage(error.message)
+  }
+
+  async function generateLesson() {
+    if(!bookFile) {
+      setMessage('पहिले पाठ्यपुस्तकको PDF वा फोटो छान्नुहोस्।')
+      return
+    }
+
+    if(bookFile.size > 4 * 1024 * 1024) {
+      setMessage('४ MB सम्मको फाइल मात्र अपलोड गर्नुहोस्।')
+      return
+    }
+
+    const allowedTypes = [
+      'application/pdf',
+      'image/jpeg',
+      'image/png',
+      'image/webp'
+    ]
+
+    if(!allowedTypes.includes(bookFile.type)) {
+      setMessage('PDF, JPG, PNG वा WEBP फाइल मात्र छान्नुहोस्।')
+      return
+    }
+
+    setGenerating(true)
+    setMessage('पुस्तक पढेर AI ले पाठयोजना तयार गर्दैछ। कृपया पर्खनुहोस्...')
+
+    try {
+      const dataUrl = await new Promise((resolve,reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(new Error('फाइल पढ्न सकिएन।'))
+        reader.readAsDataURL(bookFile)
+      })
+
+      const response = await fetch('/.netlify/functions/generate-lesson', {
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json'
+        },
+        body:JSON.stringify({
+          fileName:bookFile.name,
+          mimeType:bookFile.type,
+          fileBase64:dataUrl,
+          grade:form.grade,
+          subject:form.subject,
+          planDate:form.plan_date,
+          period:form.period
+        })
+      })
+
+      const result = await response.json()
+
+      if(!response.ok || !result.success) {
+        throw new Error(result.error || 'AI बाट पाठयोजना बनाउन सकिएन।')
+      }
+
+      const plan = result.plan || {}
+
+      setForm(current => ({
+        ...current,
+        unit:plan.unit || '',
+        lesson_title:plan.lesson_title || '',
+        duration:plan.duration || '',
+        learning_outcomes:plan.learning_outcomes || '',
+        materials:plan.materials || '',
+        teacher_activities:plan.teacher_activities || '',
+        student_activities:plan.student_activities || '',
+        assessment:plan.assessment || '',
+        homework:plan.homework || ''
+      }))
+
+      setMessage('AI ले पाठयोजना तयार गर्‍यो। अब जाँच गरेर सुरक्षित गर्नुहोस्।')
+
+    } catch(error) {
+      setMessage(error.message || 'समस्या भयो। फेरि प्रयास गर्नुहोस्।')
+    } finally {
+      setGenerating(false)
+    }
   }
 
   async function save(e) {
     e.preventDefault()
+
     const {data:{user}} = await supabase.auth.getUser()
+    if(!user) {
+      setMessage('कृपया फेरि Login गर्नुहोस्।')
+      return
+    }
 
     const payload = {
       ...form,
@@ -74,29 +178,41 @@ export default function App() {
       ? await supabase.from('lesson_plans').update(payload).eq('id',editing)
       : await supabase.from('lesson_plans').insert(payload)
 
-    if(result.error) setMessage(result.error.message)
-    else {
+    if(result.error) {
+      setMessage(result.error.message)
+    } else {
       setMessage('पाठयोजना सुरक्षित भयो।')
-      setForm(blank)
+      setForm({
+        ...blank,
+        plan_date:new Date().toISOString().slice(0,10)
+      })
       setEditing(null)
+      setBookFile(null)
       loadData()
     }
   }
 
   async function remove(id) {
     if(!confirm('यो पाठयोजना हटाउने?')) return
-    const {error} = await supabase.from('lesson_plans').delete().eq('id',id)
+
+    const {error} = await supabase.from('lesson_plans')
+      .delete().eq('id',id)
+
     setMessage(error?.message || 'हटाइयो।')
     loadData()
   }
 
   const fields = [
-    ['period','पिरियड'],['unit','एकाइ / पाठ'],
-    ['lesson_title','पाठको शीर्षक'],['duration','समय अवधि'],
-    ['learning_outcomes','सिकाइ उपलब्धि'],['materials','शैक्षिक सामग्री'],
+    ['period','पिरियड'],
+    ['unit','एकाइ / पाठ'],
+    ['lesson_title','पाठको शीर्षक'],
+    ['duration','समय अवधि'],
+    ['learning_outcomes','सिकाइ उपलब्धि'],
+    ['materials','शैक्षिक सामग्री'],
     ['teacher_activities','शिक्षकका क्रियाकलाप'],
     ['student_activities','विद्यार्थीका क्रियाकलाप'],
-    ['assessment','मूल्याङ्कन'],['homework','गृहकार्य']
+    ['assessment','मूल्याङ्कन'],
+    ['homework','गृहकार्य']
   ]
 
   if(!session) return (
@@ -104,17 +220,29 @@ export default function App() {
       <section className="panel">
         <h1>📘 थलजुकन्या दैनिक पाठयोजना</h1>
         <p>श्री थलजुकन्या आधारभूत विद्यालय</p>
+
         <form onSubmit={login}>
           <label>Email
-            <input type="email" value={email}
-              onChange={e=>setEmail(e.target.value)} required/>
+            <input
+              type="email"
+              value={email}
+              onChange={e=>setEmail(e.target.value)}
+              required
+            />
           </label>
+
           <label>Password
-            <input type="password" value={password}
-              onChange={e=>setPassword(e.target.value)} required/>
+            <input
+              type="password"
+              value={password}
+              onChange={e=>setPassword(e.target.value)}
+              required
+            />
           </label>
-          <button>Login गर्नुहोस्</button>
+
+          <button type="submit">Login गर्नुहोस्</button>
         </form>
+
         <p>{message}</p>
       </section>
     </main>
@@ -128,59 +256,129 @@ export default function App() {
           <p>श्री थलजुकन्या आधारभूत विद्यालय · टक्सार, लमजुङ</p>
           <p>शिक्षक: {profile?.full_name || session.user.email}</p>
         </div>
-        <button onClick={()=>supabase.auth.signOut()}>Logout</button>
+
+        <button onClick={()=>supabase.auth.signOut()}>
+          Logout
+        </button>
       </header>
 
       <section className="panel">
-        <h2>{editing?'पाठयोजना सम्पादन':'नयाँ दैनिक पाठयोजना'}</h2>
+        <h2>{editing ? 'पाठयोजना सम्पादन' : 'नयाँ दैनिक पाठयोजना'}</h2>
+
         <form onSubmit={save}>
           <div className="grid">
             <label>मिति
-              <input type="date" value={form.plan_date}
-                onChange={e=>setForm({...form,plan_date:e.target.value})}/>
+              <input
+                type="date"
+                value={form.plan_date}
+                onChange={e=>setForm({...form,plan_date:e.target.value})}
+              />
             </label>
+
             <label>कक्षा
-              <select value={form.grade}
-                onChange={e=>setForm({...form,grade:e.target.value})}>
+              <select
+                value={form.grade}
+                onChange={e=>setForm({...form,grade:e.target.value})}
+              >
                 {grades.map(x=><option key={x}>{x}</option>)}
               </select>
             </label>
+
             <label>विषय
-              <select value={form.subject}
-                onChange={e=>setForm({...form,subject:e.target.value})}>
+              <select
+                value={form.subject}
+                onChange={e=>setForm({...form,subject:e.target.value})}
+              >
                 {subjects.map(x=><option key={x}>{x}</option>)}
               </select>
             </label>
+
+            <div className="wide">
+              <h3>📚 पुस्तकबाट AI पाठयोजना बनाउनुहोस्</h3>
+              <p>पाठ्यपुस्तकको PDF वा पृष्ठको फोटो छान्नुहोस् (४ MB सम्म)।</p>
+
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                onChange={e=>setBookFile(e.target.files?.[0] || null)}
+              />
+
+              {bookFile && (
+                <p>छानिएको फाइल: {bookFile.name}</p>
+              )}
+
+              <button
+                type="button"
+                onClick={generateLesson}
+                disabled={generating}
+              >
+                {generating ? 'AI ले पाठयोजना बनाउँदैछ...' : '✨ पुस्तकबाट AI पाठयोजना बनाउनुहोस्'}
+              </button>
+            </div>
+
             {fields.map(([k,l])=>(
-              <label className="wide" key={k}>{l}
-                {['learning_outcomes','materials','teacher_activities',
-                  'student_activities','assessment','homework'].includes(k)
-                  ? <textarea rows="3" value={form[k]}
-                      onChange={e=>setForm({...form,[k]:e.target.value})}/>
-                  : <input value={form[k]}
+              <label className="wide" key={k}>
+                {l}
+
+                {[
+                  'learning_outcomes',
+                  'materials',
+                  'teacher_activities',
+                  'student_activities',
+                  'assessment',
+                  'homework'
+                ].includes(k)
+                  ? (
+                    <textarea
+                      rows="3"
+                      value={form[k]}
                       onChange={e=>setForm({...form,[k]:e.target.value})}
-                      required={k==='lesson_title'}/>}
+                    />
+                  )
+                  : (
+                    <input
+                      value={form[k]}
+                      onChange={e=>setForm({...form,[k]:e.target.value})}
+                      required={k==='lesson_title'}
+                    />
+                  )
+                }
               </label>
             ))}
           </div>
-          <button>पाठयोजना सुरक्षित गर्नुहोस्</button>
+
+          <button type="submit">
+            पाठयोजना सुरक्षित गर्नुहोस्
+          </button>
         </form>
+
         <p>{message}</p>
       </section>
 
       <section className="panel">
         <h2>मेरा पाठयोजनाहरू ({plans.length})</h2>
+
         {plans.map(p=>(
           <article className="plan" key={p.id}>
             <div>
               <b>{p.lesson_title}</b>
               <p>कक्षा {p.grade} · {p.subject} · {p.plan_date}</p>
             </div>
+
             <button onClick={()=>{
-              setForm(Object.fromEntries(Object.keys(blank).map(k=>[k,p[k]??''])))
+              setForm(Object.fromEntries(
+                Object.keys(blank).map(k=>[k,p[k] ?? ''])
+              ))
               setEditing(p.id)
-            }}>Edit</button>
-            <button onClick={()=>remove(p.id)}>Delete</button>
+              setBookFile(null)
+              setMessage('')
+            }}>
+              Edit
+            </button>
+
+            <button onClick={()=>remove(p.id)}>
+              Delete
+            </button>
           </article>
         ))}
       </section>
