@@ -15,22 +15,27 @@ export default async (request) => {
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
-      throw new Error("Gemini API Key भेटिएन। Netlify Environment Variables जाँच गर्नुहोस्।");
+      throw new Error("Gemini API Key भेटिएन।");
     }
 
     const {
-      fileName,
-      mimeType,
-      fileBase64,
+      files,
       grade,
       subject,
       planDate,
       period
     } = await request.json();
 
-    if (!fileBase64 || !mimeType) {
+    if (!Array.isArray(files) || files.length === 0) {
       return new Response(
-        JSON.stringify({ error: "PDF वा फोटो अपलोड गर्नुहोस्।" }),
+        JSON.stringify({ error: "पाठ्यपुस्तकका फोटो अपलोड गर्नुहोस्।" }),
+        { status: 400, headers }
+      );
+    }
+
+    if (files.length > 5) {
+      return new Response(
+        JSON.stringify({ error: "एकपटकमा बढीमा ५ वटा फोटो मात्र अपलोड गर्न मिल्छ।" }),
         { status: 400, headers }
       );
     }
@@ -42,23 +47,52 @@ export default async (request) => {
       "image/webp"
     ];
 
-    if (!allowedTypes.includes(mimeType)) {
+    const hasPDF = files.some(file => file.mimeType === "application/pdf");
+    const hasImage = files.some(file => file.mimeType.startsWith("image/"));
+
+    if (hasPDF && files.length > 1) {
       return new Response(
-        JSON.stringify({ error: "PDF, JPG, PNG वा WEBP फाइल मात्र स्वीकार हुन्छ।" }),
+        JSON.stringify({ error: "PDF फाइल एक्लै अपलोड गर्नुहोस्।" }),
         { status: 400, headers }
       );
     }
 
-    const cleanBase64 = fileBase64.replace(
-      /^data:[^;]+;base64,/,
-      ""
-    );
-
-    const fileSize = Math.floor(cleanBase64.length * 3 / 4);
-
-    if (fileSize > 4 * 1024 * 1024) {
+    if (files.length > 1 && !files.every(file => file.mimeType.startsWith("image/"))) {
       return new Response(
-        JSON.stringify({ error: "अहिले ४ MB सम्मको फाइल मात्र अपलोड गर्नुहोस्।" }),
+        JSON.stringify({ error: "धेरै फाइल अपलोड गर्दा फोटो मात्र छान्नुहोस्।" }),
+        { status: 400, headers }
+      );
+    }
+
+    let totalSize = 0;
+    const imageParts = [];
+
+    for (const file of files) {
+      if (!file.fileBase64 || !allowedTypes.includes(file.mimeType)) {
+        throw new Error("PDF, JPG, PNG वा WEBP फाइल मात्र स्वीकार हुन्छ।");
+      }
+
+      const cleanBase64 = file.fileBase64.replace(
+        /^data:[^;]+;base64,/,
+        ""
+      );
+
+      const fileSize = Math.floor(cleanBase64.length * 3 / 4);
+      totalSize += fileSize;
+
+      imageParts.push({
+        inline_data: {
+          mime_type: file.mimeType,
+          data: cleanBase64
+        }
+      });
+    }
+
+    if (totalSize > 3.5 * 1024 * 1024) {
+      return new Response(
+        JSON.stringify({
+          error: "सबै फोटोको जम्मा साइज ३.५ MB भन्दा कम राख्नुहोस्।"
+        }),
         { status: 413, headers }
       );
     }
@@ -66,8 +100,8 @@ export default async (request) => {
     const prompt = `
 तपाईं नेपालको प्राथमिक तहका अनुभवी शिक्षक तथा पाठयोजना विशेषज्ञ हुनुहुन्छ।
 
-अपलोड गरिएको पाठ्यपुस्तकको PDF वा फोटो ध्यानपूर्वक पढ्नुहोस्।
-त्यसमा भएको वास्तविक पाठ्यवस्तुका आधारमा दैनिक पाठयोजना तयार गर्नुहोस्।
+अपलोड गरिएका सबै पाठ्यपुस्तकका पृष्ठहरू ध्यानपूर्वक पढ्नुहोस्।
+सबै फोटोमा भएका विषयवस्तुलाई आपसमा जोडेर एउटै दैनिक पाठयोजना तयार गर्नुहोस्।
 
 कक्षा: ${grade || "१"}
 विषय: ${subject || "नेपाली"}
@@ -77,7 +111,8 @@ export default async (request) => {
 विद्यालय: श्री थलजुकन्या आधारभूत विद्यालय, टक्सार, लमजुङ।
 
 निर्देशन:
-- पाठ्यपुस्तकमा भएको पाठको शीर्षक र विषयवस्तु पहिचान गर्नुहोस्।
+- सबै अपलोड गरिएका पृष्ठहरू पढ्नुहोस्।
+- पाठको शीर्षक र विषयवस्तु पहिचान गर्नुहोस्।
 - विद्यार्थीको कक्षा र उमेरअनुसार सरल भाषा प्रयोग गर्नुहोस्।
 - सिकाइ उपलब्धि मापन गर्न सकिने गरी लेख्नुहोस्।
 - शिक्षक र विद्यार्थीका क्रियाकलाप छुट्टाछुट्टै लेख्नुहोस्।
@@ -112,12 +147,7 @@ export default async (request) => {
           contents: [{
             parts: [
               { text: prompt },
-              {
-                inline_data: {
-                  mime_type: mimeType,
-                  data: cleanBase64
-                }
-              }
+              ...imageParts
             ]
           }],
           generationConfig: {
