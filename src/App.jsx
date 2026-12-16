@@ -202,7 +202,13 @@ export default function App() {
     loadData()
   }
 
-  const fields = [
+  const fields = [function printPlan(p) {
+  // Print Function को पूरा कोड
+}
+
+const fields = [
+  // पुरानै fields कोड
+]
     ['period','पिरियड'],
     ['unit','एकाइ / पाठ'],
     ['lesson_title','पाठको शीर्षक'],
@@ -375,7 +381,9 @@ export default function App() {
             }}>
               Edit
             </button>
-
+<button onClick={()=>printPlan(p)}>
+  🖨️ Print / PDF
+</button>
             <button onClick={()=>remove(p.id)}>
               Delete
             </button>
