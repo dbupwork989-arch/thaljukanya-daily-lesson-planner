@@ -207,43 +207,63 @@ export default function App() {
     if(error) setMessage(error.message)
   }
 
-  function selectFiles(fileList) {
-    const selected = Array.from(fileList || [])
+  
+function selectFiles(fileList) {
+  const selected = Array.from(fileList || [])
 
-    if(!selected.length) {
-      setBookFiles([])
-      return
-    }
-
-    const allowed = [
-      'application/pdf','image/jpeg','image/png','image/webp'
-    ]
-
-    if(selected.some(f => !allowed.includes(f.type))) {
-      setMessage('PDF, JPG, PNG वा WEBP फाइल मात्र छान्नुहोस्।')
-      return
-    }
-
-    const hasPDF = selected.some(f => f.type === 'application/pdf')
-
-    if(hasPDF && selected.length > 1) {
-      setMessage('PDF फाइल एक्लै छान्नुहोस्।')
-      return
-    }
-
-    if(!hasPDF && selected.length > 5) {
-      setMessage('बढीमा ५ वटा फोटो मात्र छान्नुहोस्।')
-      return
-    }
-
-    if(hasPDF && selected[0].size > 3.5 * 1024 * 1024) {
-      setMessage('PDF ३.५ MB भन्दा सानो हुनुपर्छ।')
-      return
-    }
-
-    setBookFiles(selected)
-    setMessage(`${selected.length} वटा फाइल छानिए।`)
+  if (!selected.length) {
+    setBookFiles([])
+    return
   }
+
+  const getType = (file) => {
+    if (file.type) return file.type
+
+    const name = file.name.toLowerCase()
+
+    if (name.endsWith('.pdf')) return 'application/pdf'
+    if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+    if (name.endsWith('.png')) return 'image/png'
+    if (name.endsWith('.webp')) return 'image/webp'
+
+    return ''
+  }
+
+  const allowed = [
+    'application/pdf',
+    'image/jpeg',
+    'image/png',
+    'image/webp'
+  ]
+
+  if (selected.some(file => !allowed.includes(getType(file)))) {
+    setMessage('PDF, JPG, PNG वा WEBP फाइल मात्र छान्नुहोस्।')
+    return
+  }
+
+  const hasPDF = selected.some(
+    file => getType(file) === 'application/pdf'
+  )
+
+  if (hasPDF && selected.length > 1) {
+    setMessage('PDF फाइल एक्लै छान्नुहोस्।')
+    return
+  }
+
+  if (!hasPDF && selected.length > 5) {
+    setMessage('बढीमा ५ वटा फोटो मात्र छान्नुहोस्।')
+    return
+  }
+
+  if (hasPDF && selected[0].size > 3.5 * 1024 * 1024) {
+    setMessage('PDF ३.५ MB भन्दा सानो हुनुपर्छ।')
+    return
+  }
+
+  setBookFiles(selected)
+  setMessage(`${selected.length} वटा फाइल छानिए।`)
+}
+
 
   async function generateLesson() {
     if(!bookFiles.length) {
