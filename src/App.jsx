@@ -567,8 +567,11 @@ function selectFiles(fileList) {
               <input type="file"
                 accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
                 multiple
-                onChange={e=>{alert('फाइल छानियो'); selectFiles(e.target.files)}}
-                disabled={generating}
+                onChange={e=>{
+  const files = Array.from(e.target.files || [])
+  alert('छानिएका फाइल: ' + files.length + '\nनाम: ' + (files[0]?.name || 'नाम छैन') + '\nType: ' + (files[0]?.type || 'खाली'))
+  selectFiles(files)
+}}
               />
 
               {bookFiles.map((f,i)=>(
