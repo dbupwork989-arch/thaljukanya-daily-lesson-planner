@@ -564,14 +564,76 @@ function selectFiles(fileList) {
               <p>एकैपटक बढीमा ५ वटा फोटो छान्नुहोस्। PDF भने एक्लै छान्नुहोस्।</p>
               <p>फोटोको साइज आफैँ घट्छ। सबै फाइलको अन्तिम साइज ३.५ MB सम्म हुनुपर्छ।</p>
 
-              <input type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
-                multiple
-                onChange={e=>{
-  const files = Array.from(e.target.files || [])
-  alert('छानिएका फाइल: ' + files.length + '\nनाम: ' + (files[0]?.name || 'नाम छैन') + '\nType: ' + (files[0]?.type || 'खाली'))
-  selectFiles(files)
-}}
+              <<input
+  type="file"
+  accept="image/*,.pdf,application/pdf"
+  multiple
+  onChange={(e) => {
+    selectFiles(e.target.files)
+  }}
+  disabled={generating}
+/>
+
+{bookFiles.length > 0 && (
+  <div className="plan">
+    <b>छानिएका फाइलहरू ({bookFiles.length})</b>
+    {bookFiles.map((f, i) => (
+      <p key={i}>✓ {f.name}</p>
+    ))}
+  </div>
+)}
+                
+function selectFiles(fileList) {
+  const selected = Array.from(fileList || [])
+
+  if (selected.length === 0) {
+    setBookFiles([])
+    setMessage('कुनै फाइल छानिएन।')
+    return
+  }
+
+  const getType = (file) => {
+    const name = file.name.toLowerCase()
+
+    if (name.endsWith('.pdf')) return 'application/pdf'
+    if (/\.(jpg|jpeg)$/.test(name)) return 'image/jpeg'
+    if (name.endsWith('.png')) return 'image/png'
+    if (name.endsWith('.webp')) return 'image/webp'
+
+    if (file.type === 'application/pdf') return file.type
+    if (file.type.startsWith('image/')) return file.type
+
+    return ''
+  }
+
+  const hasPDF = selected.some(
+    file => getType(file) === 'application/pdf'
+  )
+
+  if (selected.some(file => !getType(file))) {
+    setMessage('PDF, JPG, PNG वा WEBP फाइल मात्र छान्नुहोस्।')
+    return
+  }
+
+  if (hasPDF && selected.length > 1) {
+    setMessage('PDF फाइल एक्लै छान्नुहोस्।')
+    return
+  }
+
+  if (!hasPDF && selected.length > 5) {
+    setMessage('बढीमा ५ वटा फोटो मात्र छान्नुहोस्।')
+    return
+  }
+
+  if (selected.some(file => file.size === 0)) {
+    setMessage('छानिएको फाइल पढ्न सकिएन। अर्को फाइल छान्नुहोस्।')
+    return
+  }
+
+  setBookFiles(selected)
+  setMessage(`${selected.length} वटा फाइल सफलतापूर्वक छानिए।`)
+}
+
               />
 
               {bookFiles.map((f,i)=>(
