@@ -567,7 +567,7 @@ function selectFiles(fileList) {
               <input type="file"
                 accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
                 multiple
-                onChange={e=>selectFiles(e.target.files)}
+                onChange={e=>{alert('फाइल छानियो'); selectFiles(e.target.files)}}
                 disabled={generating}
               />
 
