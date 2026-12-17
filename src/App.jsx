@@ -1,10 +1,11 @@
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 
-const url = import.meta.env.VITE_SUPABASE_URL
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY
-const supabase = createClient(url, key)
+const supabase = createClient(
+  import.meta.env.VITE_SUPABASE_URL,
+  import.meta.env.VITE_SUPABASE_ANON_KEY
+)
 
 const grades = ['१','२','३','४','५']
 const subjects = ['नेपाली','अङ्ग्रेजी','गणित','विज्ञान','सामाजिक','स्थानीय विषय','स्वास्थ्य तथा शारीरिक शिक्षा']
@@ -25,7 +26,6 @@ const blank = {
   homework:''
 }
 
-// फोटोको साइज घटाउने
 function compressImage(file) {
   return new Promise((resolve, reject) => {
     const image = new Image()
@@ -33,13 +33,12 @@ function compressImage(file) {
 
     image.onload = () => {
       URL.revokeObjectURL(objectUrl)
-
       let width = image.width
       let height = image.height
-      const maxDimension = 1500
+      const max = 1500
 
-      if (width > maxDimension || height > maxDimension) {
-        const ratio = maxDimension / Math.max(width, height)
+      if (width > max || height > max) {
+        const ratio = max / Math.max(width, height)
         width = Math.round(width * ratio)
         height = Math.round(height * ratio)
       }
@@ -47,28 +46,18 @@ function compressImage(file) {
       const canvas = document.createElement('canvas')
       canvas.width = width
       canvas.height = height
+      const ctx = canvas.getContext('2d')
 
-      const context = canvas.getContext('2d')
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0,0,width,height)
+      ctx.drawImage(image,0,0,width,height)
 
-      if (!context) {
-        reject(new Error('फोटो तयार गर्न सकिएन।'))
-        return
-      }
-
-      // पारदर्शी फोटो भए सेतो पृष्ठभूमि बनाउने
-      context.fillStyle = '#ffffff'
-      context.fillRect(0, 0, width, height)
-      context.drawImage(image, 0, 0, width, height)
-
-      const qualities = [0.78, 0.68, 0.58, 0.48]
+      const qualities = [0.78,0.68,0.58,0.48]
       let index = 0
 
       function makeBlob() {
         canvas.toBlob(blob => {
-          if (!blob) {
-            reject(new Error('फोटो सानो बनाउन सकिएन।'))
-            return
-          }
+          if (!blob) return reject(new Error('फोटो तयार गर्न सकिएन।'))
 
           if (blob.size > 800 * 1024 && index < qualities.length - 1) {
             index++
@@ -77,18 +66,15 @@ function compressImage(file) {
           }
 
           if (blob.size > 800 * 1024) {
-            reject(new Error('एउटा फोटोको साइज घटाउन सकिएन। सानो फोटो छान्नुहोस्।'))
-            return
+            return reject(new Error('फोटोको साइज घटाउन सकिएन।'))
           }
 
-          const compressedFile = new File(
+          resolve(new File(
             [blob],
-            file.name.replace(/\.[^/.]+$/, '') + '.jpg',
-            { type: 'image/jpeg' }
-          )
-
-          resolve(compressedFile)
-        }, 'image/jpeg', qualities[index])
+            file.name.replace(/\.[^/.]+$/,'') + '.jpg',
+            {type:'image/jpeg'}
+          ))
+        },'image/jpeg',qualities[index])
       }
 
       makeBlob()
@@ -96,16 +82,15 @@ function compressImage(file) {
 
     image.onerror = () => {
       URL.revokeObjectURL(objectUrl)
-      reject(new Error('फोटो खोल्न सकिएन। अर्को फोटो छान्नुहोस्।'))
+      reject(new Error('फोटो खोल्न सकिएन।'))
     }
 
     image.src = objectUrl
   })
 }
 
-// फाइललाई Base64 मा बदल्ने
 function readFile(file) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve,reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result)
     reader.onerror = () => reject(new Error('फाइल पढ्न सकिएन।'))
@@ -118,41 +103,92 @@ export default function App() {
   const [email,setEmail] = useState('')
   const [password,setPassword] = useState('')
   const [profile,setProfile] = useState(null)
+  const [teacherProfiles,setTeacherProfiles] = useState([])
   const [form,setForm] = useState(blank)
   const [plans,setPlans] = useState([])
   const [message,setMessage] = useState('')
   const [editing,setEditing] = useState(null)
   const [bookFiles,setBookFiles] = useState([])
   const [generating,setGenerating] = useState(false)
+  const [loading,setLoading] = useState(false)
+
+  const [search,setSearch] = useState('')
+  const [filterGrade,setFilterGrade] = useState('')
+  const [filterSubject,setFilterSubject] = useState('')
+  const [filterTeacher,setFilterTeacher] = useState('')
+  const [filterDate,setFilterDate] = useState('')
 
   useEffect(() => {
-    supabase.auth.getSession().then(({data}) => setSession(data.session))
+    supabase.auth.getSession().then(({data}) => {
+      setSession(data.session)
+    })
 
     const {data:{subscription}} = supabase.auth.onAuthStateChange(
       (_event,s) => setSession(s)
     )
 
     return () => subscription.unsubscribe()
-  }, [])
+  },[])
 
   useEffect(() => {
     if(session) loadData()
-  }, [session])
+    else {
+      setProfile(null)
+      setPlans([])
+      setTeacherProfiles([])
+    }
+  },[session])
 
   async function loadData() {
-    const {data:{user}} = await supabase.auth.getUser()
-    if(!user) return
+    setLoading(true)
+    setMessage('')
 
-    const {data:p} = await supabase.from('profiles')
-      .select('*').eq('id',user.id).maybeSingle()
+    try {
+      const {data:{user}} = await supabase.auth.getUser()
+      if(!user) return
 
-    setProfile(p)
+      const {data:p,error:profileError} = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id',user.id)
+        .maybeSingle()
 
-    const {data,error} = await supabase.from('lesson_plans')
-      .select('*').order('plan_date',{ascending:false})
+      if(profileError) throw profileError
+      if(!p) throw new Error('प्रयोगकर्ताको Profile भेटिएन।')
 
-    if(error) setMessage(error.message)
-    else setPlans(data || [])
+      setProfile(p)
+
+      if(p.role === 'principal') {
+        const [planResult,profileResult] = await Promise.all([
+          supabase.from('lesson_plans')
+            .select('*')
+            .order('plan_date',{ascending:false}),
+          supabase.from('profiles')
+            .select('*')
+            .order('full_name')
+        ])
+
+        if(planResult.error) throw planResult.error
+        if(profileResult.error) throw profileResult.error
+
+        setPlans(planResult.data || [])
+        setTeacherProfiles(
+          (profileResult.data || []).filter(x => x.role === 'teacher')
+        )
+      } else {
+        const {data,error} = await supabase
+          .from('lesson_plans')
+          .select('*')
+          .order('plan_date',{ascending:false})
+
+        if(error) throw error
+        setPlans(data || [])
+      }
+    } catch(error) {
+      setMessage(error.message || 'Data लोड गर्न समस्या भयो।')
+    } finally {
+      setLoading(false)
+    }
   }
 
   async function login(e) {
@@ -160,8 +196,7 @@ export default function App() {
     setMessage('')
 
     const {error} = await supabase.auth.signInWithPassword({
-      email,
-      password
+      email,password
     })
 
     if(error) setMessage(error.message)
@@ -170,96 +205,79 @@ export default function App() {
   function selectFiles(fileList) {
     const selected = Array.from(fileList || [])
 
-    if(selected.length === 0) {
+    if(!selected.length) {
       setBookFiles([])
       return
     }
 
-    const allowedTypes = [
-      'application/pdf',
-      'image/jpeg',
-      'image/png',
-      'image/webp'
+    const allowed = [
+      'application/pdf','image/jpeg','image/png','image/webp'
     ]
 
-    if(selected.some(file => !allowedTypes.includes(file.type))) {
+    if(selected.some(f => !allowed.includes(f.type))) {
       setMessage('PDF, JPG, PNG वा WEBP फाइल मात्र छान्नुहोस्।')
-      setBookFiles([])
       return
     }
 
-    const hasPDF = selected.some(file => file.type === 'application/pdf')
+    const hasPDF = selected.some(f => f.type === 'application/pdf')
 
     if(hasPDF && selected.length > 1) {
-      setMessage('PDF फाइल एक्लै छान्नुहोस्। धेरै फोटो छान्दा PDF नराख्नुहोस्।')
-      setBookFiles([])
+      setMessage('PDF फाइल एक्लै छान्नुहोस्।')
       return
     }
 
     if(!hasPDF && selected.length > 5) {
-      setMessage('एकपटकमा बढीमा ५ वटा फोटो मात्र छान्नुहोस्।')
-      setBookFiles([])
+      setMessage('बढीमा ५ वटा फोटो मात्र छान्नुहोस्।')
       return
     }
 
     if(hasPDF && selected[0].size > 3.5 * 1024 * 1024) {
-      setMessage('PDF फाइल ३.५ MB भन्दा सानो हुनुपर्छ।')
-      setBookFiles([])
+      setMessage('PDF ३.५ MB भन्दा सानो हुनुपर्छ।')
       return
     }
 
     setBookFiles(selected)
-    setMessage(
-      hasPDF
-        ? 'PDF छानियो। अब AI पाठयोजना बनाउन सक्नुहुन्छ।'
-        : `${selected.length} वटा फोटो छानिए। अब AI पाठयोजना बनाउन सक्नुहुन्छ।`
-    )
+    setMessage(`${selected.length} वटा फाइल छानिए।`)
   }
 
   async function generateLesson() {
-    if(bookFiles.length === 0) {
-      setMessage('पहिले पाठ्यपुस्तकको PDF वा फोटो छान्नुहोस्।')
+    if(!bookFiles.length) {
+      setMessage('पहिले पुस्तकको फोटो वा PDF छान्नुहोस्।')
       return
     }
 
     setGenerating(true)
-    setMessage('फोटो तयार गर्दैछ... कृपया पर्खनुहोस्।')
 
     try {
       const files = []
       let totalSize = 0
 
-      for(let i = 0; i < bookFiles.length; i++) {
-        const originalFile = bookFiles[i]
-        let processedFile = originalFile
+      for(let i=0;i<bookFiles.length;i++) {
+        let file = bookFiles[i]
 
-        if(originalFile.type.startsWith('image/')) {
-          setMessage(`फोटो ${i + 1}/${bookFiles.length} सानो बनाउँदैछ...`)
-          processedFile = await compressImage(originalFile)
+        if(file.type.startsWith('image/')) {
+          setMessage(`फोटो ${i+1}/${bookFiles.length} तयार हुँदैछ...`)
+          file = await compressImage(file)
         }
 
-        totalSize += processedFile.size
+        totalSize += file.size
 
         if(totalSize > 3.5 * 1024 * 1024) {
-          throw new Error('सबै फोटोको जम्मा साइज ३.५ MB भन्दा कम हुनुपर्छ। कम फोटो छान्नुहोस्।')
+          throw new Error('सबै फाइलको जम्मा साइज ३.५ MB भन्दा कम हुनुपर्छ।')
         }
 
-        const dataUrl = await readFile(processedFile)
-
         files.push({
-          fileName: processedFile.name,
-          mimeType: processedFile.type,
-          fileBase64: dataUrl
+          fileName:file.name,
+          mimeType:file.type,
+          fileBase64:await readFile(file)
         })
       }
 
-      setMessage('पुस्तकका सबै पृष्ठ पढेर AI ले पाठयोजना तयार गर्दैछ। कृपया पर्खनुहोस्...')
+      setMessage('AI ले पाठयोजना बनाउँदैछ...')
 
-      const response = await fetch('/.netlify/functions/generate-lesson', {
+      const response = await fetch('/.netlify/functions/generate-lesson',{
         method:'POST',
-        headers:{
-          'Content-Type':'application/json'
-        },
+        headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
           files,
           grade:form.grade,
@@ -275,25 +293,24 @@ export default function App() {
         throw new Error(result.error || 'AI बाट पाठयोजना बनाउन सकिएन।')
       }
 
-      const plan = result.plan || {}
+      const p = result.plan || {}
 
       setForm(current => ({
         ...current,
-        unit:plan.unit || '',
-        lesson_title:plan.lesson_title || '',
-        duration:plan.duration || '',
-        learning_outcomes:plan.learning_outcomes || '',
-        materials:plan.materials || '',
-        teacher_activities:plan.teacher_activities || '',
-        student_activities:plan.student_activities || '',
-        assessment:plan.assessment || '',
-        homework:plan.homework || ''
+        unit:p.unit || '',
+        lesson_title:p.lesson_title || '',
+        duration:p.duration || '',
+        learning_outcomes:p.learning_outcomes || '',
+        materials:p.materials || '',
+        teacher_activities:p.teacher_activities || '',
+        student_activities:p.student_activities || '',
+        assessment:p.assessment || '',
+        homework:p.homework || ''
       }))
 
-      setMessage('AI ले सबै फोटो पढेर पाठयोजना तयार गर्‍यो। अब जाँच गरेर सुरक्षित गर्नुहोस्।')
-
+      setMessage('AI ले पाठयोजना तयार गर्‍यो। जाँच गरेर सुरक्षित गर्नुहोस्।')
     } catch(error) {
-      setMessage(error.message || 'समस्या भयो। फेरि प्रयास गर्नुहोस्।')
+      setMessage(error.message)
     } finally {
       setGenerating(false)
     }
@@ -303,20 +320,25 @@ export default function App() {
     e.preventDefault()
 
     const {data:{user}} = await supabase.auth.getUser()
-
     if(!user) {
       setMessage('कृपया फेरि Login गर्नुहोस्।')
+      return
+    }
+
+    if(profile?.role !== 'teacher') {
+      setMessage('यो सुविधा शिक्षकका लागि मात्र हो।')
       return
     }
 
     const payload = {
       ...form,
       teacher_id:user.id,
-      teacher_name:profile?.full_name || user.email
+      teacher_name:profile.full_name || user.email
     }
 
     const result = editing
-      ? await supabase.from('lesson_plans').update(payload).eq('id',editing)
+      ? await supabase.from('lesson_plans')
+          .update(payload).eq('id',editing).eq('teacher_id',user.id)
       : await supabase.from('lesson_plans').insert(payload)
 
     if(result.error) {
@@ -334,112 +356,84 @@ export default function App() {
   }
 
   async function remove(id) {
-    if(!confirm('यो पाठयोजना हटाउने?')) return
+    if(profile?.role !== 'teacher') return
+    if(!window.confirm('यो पाठयोजना हटाउने?')) return
+
+    const {data:{user}} = await supabase.auth.getUser()
 
     const {error} = await supabase.from('lesson_plans')
-      .delete().eq('id',id)
+      .delete()
+      .eq('id',id)
+      .eq('teacher_id',user.id)
 
-    setMessage(error?.message || 'हटाइयो।')
+    setMessage(error?.message || 'पाठयोजना हटाइयो।')
     loadData()
   }
 
   function printPlan(p) {
-    const printWindow = window.open('', '_blank')
-
-    if(!printWindow) {
+    const w = window.open('','_blank')
+    if(!w) {
       alert('प्रिन्ट पेज खोल्न अनुमति दिनुहोस्।')
       return
     }
 
     const rows = [
-      ['पिरियड', p.period],
-      ['एकाइ / पाठ', p.unit],
-      ['पाठको शीर्षक', p.lesson_title],
-      ['समय अवधि', p.duration],
-      ['सिकाइ उपलब्धि', p.learning_outcomes],
-      ['शैक्षिक सामग्री', p.materials],
-      ['शिक्षकका क्रियाकलाप', p.teacher_activities],
-      ['विद्यार्थीका क्रियाकलाप', p.student_activities],
-      ['मूल्याङ्कन', p.assessment],
-      ['गृहकार्य', p.homework]
+      ['पिरियड',p.period],
+      ['एकाइ / पाठ',p.unit],
+      ['पाठको शीर्षक',p.lesson_title],
+      ['समय अवधि',p.duration],
+      ['सिकाइ उपलब्धि',p.learning_outcomes],
+      ['शैक्षिक सामग्री',p.materials],
+      ['शिक्षकका क्रियाकलाप',p.teacher_activities],
+      ['विद्यार्थीका क्रियाकलाप',p.student_activities],
+      ['मूल्याङ्कन',p.assessment],
+      ['गृहकार्य',p.homework]
     ]
 
-    const safe = value => String(value || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
+    const safe = v => String(v || '')
+      .replace(/&/g,'&amp;')
+      .replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;')
+      .replace(/'/g,'&#39;')
 
-    printWindow.document.write(`
+    w.document.write(`
       <!DOCTYPE html>
       <html lang="ne">
       <head>
         <meta charset="UTF-8">
         <title>दैनिक पाठयोजना</title>
         <style>
-          body {
-            font-family: Arial, sans-serif;
-            padding: 25px;
-            line-height: 1.6;
-            color: #111;
-          }
-          h2, h3, p { text-align: center; }
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
-          }
-          td {
-            border: 1px solid #333;
-            padding: 9px;
-            vertical-align: top;
-            white-space: pre-wrap;
-          }
-          td:first-child {
-            width: 28%;
-            font-weight: bold;
-          }
-          .sign {
-            display: flex;
-            justify-content: space-between;
-            margin-top: 60px;
-          }
-          @media print {
-            body { padding: 0; }
-          }
+          body{font-family:Arial,sans-serif;padding:25px;line-height:1.6;color:#111}
+          h2,h3,p{text-align:center}
+          table{width:100%;border-collapse:collapse;margin-top:20px}
+          td{border:1px solid #333;padding:9px;vertical-align:top;white-space:pre-wrap}
+          td:first-child{width:28%;font-weight:bold}
+          .sign{display:flex;justify-content:space-between;margin-top:60px}
+          @media print{body{padding:0}}
         </style>
       </head>
       <body>
         <h2>श्री थलजुकन्या आधारभूत विद्यालय</h2>
         <p>क्व्होलासोथार गाउँपालिका–९, टक्सार, लमजुङ</p>
         <h3>दैनिक पाठयोजना</h3>
-        <p>
-          शिक्षक: ${safe(p.teacher_name)} |
-          मिति: ${safe(p.plan_date)} |
-          कक्षा: ${safe(p.grade)} |
-          विषय: ${safe(p.subject)}
-        </p>
+        <p>शिक्षक: ${safe(p.teacher_name)} |
+        मिति: ${safe(p.plan_date)} |
+        कक्षा: ${safe(p.grade)} |
+        विषय: ${safe(p.subject)}</p>
         <table>
-          ${rows.map(([label,value]) => `
-            <tr>
-              <td>${safe(label)}</td>
-              <td>${safe(value)}</td>
-            </tr>
-          `).join('')}
+          ${rows.map(([a,b])=>`<tr><td>${safe(a)}</td><td>${safe(b)}</td></tr>`).join('')}
         </table>
         <div class="sign">
           <span>शिक्षकको हस्ताक्षर</span>
           <span>प्रधानाध्यापकको हस्ताक्षर</span>
         </div>
-        <script>
-          window.onload = () => window.print()
-        <\/script>
+        <script>window.onload=()=>window.print()<\/script>
       </body>
       </html>
     `)
 
-    printWindow.document.close()
+    w.document.close()
   }
 
   const fields = [
@@ -455,51 +449,187 @@ export default function App() {
     ['homework','गृहकार्य']
   ]
 
+  const filteredPlans = useMemo(() => {
+    return plans.filter(p => {
+      const text = [
+        p.lesson_title,p.teacher_name,p.subject,p.grade
+      ].join(' ').toLowerCase()
+
+      return (
+        (!search || text.includes(search.toLowerCase())) &&
+        (!filterGrade || p.grade === filterGrade) &&
+        (!filterSubject || p.subject === filterSubject) &&
+        (!filterTeacher || p.teacher_id === filterTeacher) &&
+        (!filterDate || p.plan_date === filterDate)
+      )
+    })
+  },[plans,search,filterGrade,filterSubject,filterTeacher,filterDate])
+
+  const teacherPlanCount = id =>
+    plans.filter(p => p.teacher_id === id).length
+
   if(!session) return (
     <main className="wrap login">
       <section className="panel">
         <h1>📘 थलजुकन्या दैनिक पाठयोजना</h1>
         <p>श्री थलजुकन्या आधारभूत विद्यालय</p>
-
         <form onSubmit={login}>
           <label>Email
-            <input
-              type="email"
-              value={email}
-              onChange={e=>setEmail(e.target.value)}
-              required
-            />
+            <input type="email" value={email}
+              onChange={e=>setEmail(e.target.value)} required />
           </label>
-
           <label>Password
-            <input
-              type="password"
-              value={password}
-              onChange={e=>setPassword(e.target.value)}
-              required
-            />
+            <input type="password" value={password}
+              onChange={e=>setPassword(e.target.value)} required />
           </label>
-
           <button type="submit">Login गर्नुहोस्</button>
         </form>
-
         <p>{message}</p>
       </section>
     </main>
   )
 
+  if(loading || !profile) return (
+    <main className="wrap">
+      <section className="panel">
+        <h2>कृपया पर्खनुहोस्...</h2>
+        <p>{message}</p>
+      </section>
+    </main>
+  )
+
+  // PRINCIPAL DASHBOARD
+  if(profile.role === 'principal') return (
+    <main className="wrap">
+      <header>
+        <div>
+          <h1>📘 प्रधानाध्यापक Dashboard</h1>
+          <p>श्री थलजुकन्या आधारभूत विद्यालय · टक्सार, लमजुङ</p>
+          <p>प्रधानाध्यापक: {profile.full_name}</p>
+        </div>
+        <button onClick={()=>supabase.auth.signOut()}>Logout</button>
+      </header>
+
+      <section className="panel">
+        <h2>📊 विद्यालयको समग्र विवरण</h2>
+        <div className="grid">
+          <article className="plan">
+            <div><h3>कुल शिक्षक</h3><h2>{teacherProfiles.length}</h2></div>
+          </article>
+          <article className="plan">
+            <div><h3>कुल पाठयोजना</h3><h2>{plans.length}</h2></div>
+          </article>
+          <article className="plan">
+            <div><h3>पाठयोजना बनाएका शिक्षक</h3>
+              <h2>{teacherProfiles.filter(t=>teacherPlanCount(t.id)>0).length}</h2>
+            </div>
+          </article>
+          <article className="plan">
+            <div><h3>पाठयोजना नबनाएका शिक्षक</h3>
+              <h2>{teacherProfiles.filter(t=>teacherPlanCount(t.id)===0).length}</h2>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section className="panel">
+        <h2>👩‍🏫 शिक्षकहरूको विवरण</h2>
+        {teacherProfiles.map(t=>(
+          <article className="plan" key={t.id}>
+            <div>
+              <b>{t.full_name || 'नाम उपलब्ध छैन'}</b>
+              <p>{teacherPlanCount(t.id)} वटा पाठयोजना</p>
+              <p>{teacherPlanCount(t.id)>0
+                ? 'पाठयोजना बनाएको'
+                : 'अहिलेसम्म पाठयोजना बनाएको छैन'}</p>
+            </div>
+          </article>
+        ))}
+      </section>
+
+      <section className="panel">
+        <h2>📚 सबै शिक्षकका पाठयोजनाहरू ({filteredPlans.length})</h2>
+
+        <div className="grid">
+          <label className="wide">खोज्नुहोस्
+            <input
+              placeholder="शिक्षक, पाठको शीर्षक वा विषय लेख्नुहोस्"
+              value={search}
+              onChange={e=>setSearch(e.target.value)}
+            />
+          </label>
+
+          <label>शिक्षक
+            <select value={filterTeacher}
+              onChange={e=>setFilterTeacher(e.target.value)}>
+              <option value="">सबै शिक्षक</option>
+              {teacherProfiles.map(t=>(
+                <option key={t.id} value={t.id}>{t.full_name}</option>
+              ))}
+            </select>
+          </label>
+
+          <label>कक्षा
+            <select value={filterGrade}
+              onChange={e=>setFilterGrade(e.target.value)}>
+              <option value="">सबै कक्षा</option>
+              {grades.map(g=><option key={g}>{g}</option>)}
+            </select>
+          </label>
+
+          <label>विषय
+            <select value={filterSubject}
+              onChange={e=>setFilterSubject(e.target.value)}>
+              <option value="">सबै विषय</option>
+              {subjects.map(s=><option key={s}>{s}</option>)}
+            </select>
+          </label>
+
+          <label>मिति
+            <input type="date" value={filterDate}
+              onChange={e=>setFilterDate(e.target.value)} />
+          </label>
+        </div>
+
+        <button onClick={()=>{
+          setSearch('')
+          setFilterTeacher('')
+          setFilterGrade('')
+          setFilterSubject('')
+          setFilterDate('')
+        }}>
+          सबै Filter हटाउनुहोस्
+        </button>
+
+        {filteredPlans.length===0 && <p>खोजीअनुसार पाठयोजना भेटिएन।</p>}
+
+        {filteredPlans.map(p=>(
+          <article className="plan" key={p.id}>
+            <div>
+              <b>{p.lesson_title || 'शीर्षक छैन'}</b>
+              <p>शिक्षक: {p.teacher_name || 'नाम उपलब्ध छैन'}</p>
+              <p>कक्षा {p.grade} · {p.subject} · {p.plan_date}</p>
+              <p>पिरियड: {p.period || '-'}</p>
+            </div>
+            <button onClick={()=>printPlan(p)}>🖨️ Print / PDF</button>
+          </article>
+        ))}
+      </section>
+
+      <p>{message}</p>
+    </main>
+  )
+
+  // TEACHER DASHBOARD
   return (
     <main className="wrap">
       <header>
         <div>
           <h1>📘 थलजुकन्या दैनिक पाठयोजना</h1>
           <p>श्री थलजुकन्या आधारभूत विद्यालय · टक्सार, लमजुङ</p>
-          <p>शिक्षक: {profile?.full_name || session.user.email}</p>
+          <p>शिक्षक: {profile.full_name || session.user.email}</p>
         </div>
-
-        <button onClick={()=>supabase.auth.signOut()}>
-          Logout
-        </button>
+        <button onClick={()=>supabase.auth.signOut()}>Logout</button>
       </header>
 
       <section className="panel">
@@ -508,27 +638,20 @@ export default function App() {
         <form onSubmit={save}>
           <div className="grid">
             <label>मिति
-              <input
-                type="date"
-                value={form.plan_date}
-                onChange={e=>setForm({...form,plan_date:e.target.value})}
-              />
+              <input type="date" value={form.plan_date}
+                onChange={e=>setForm({...form,plan_date:e.target.value})} />
             </label>
 
             <label>कक्षा
-              <select
-                value={form.grade}
-                onChange={e=>setForm({...form,grade:e.target.value})}
-              >
+              <select value={form.grade}
+                onChange={e=>setForm({...form,grade:e.target.value})}>
                 {grades.map(x=><option key={x}>{x}</option>)}
               </select>
             </label>
 
             <label>विषय
-              <select
-                value={form.subject}
-                onChange={e=>setForm({...form,subject:e.target.value})}
-              >
+              <select value={form.subject}
+                onChange={e=>setForm({...form,subject:e.target.value})}>
                 {subjects.map(x=><option key={x}>{x}</option>)}
               </select>
             </label>
@@ -538,76 +661,51 @@ export default function App() {
               <p>एकैपटक बढीमा ५ वटा फोटो छान्नुहोस्। PDF भने एक्लै छान्नुहोस्।</p>
               <p>फोटोको साइज आफैँ घट्छ। सबै फाइलको अन्तिम साइज ३.५ MB सम्म हुनुपर्छ।</p>
 
-              <input
-                type="file"
+              <input type="file"
                 accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
                 multiple
                 onChange={e=>selectFiles(e.target.files)}
                 disabled={generating}
               />
 
-              {bookFiles.length > 0 && (
-                <div style={{marginTop:'10px'}}>
-                  <b>छानिएका फाइलहरू ({bookFiles.length})</b>
-                  {bookFiles.map((file,index)=>(
-                    <p key={index}>
-                      {index + 1}. {file.name} · {(file.size / 1024).toFixed(0)} KB
-                    </p>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={()=>setBookFiles([])}
-                    disabled={generating}
-                  >
-                    फाइल हटाउनुहोस्
-                  </button>
-                </div>
-              )}
+              {bookFiles.map((f,i)=>(
+                <p key={i}>{i+1}. {f.name}</p>
+              ))}
 
-              <button
-                type="button"
-                onClick={generateLesson}
-                disabled={generating || bookFiles.length === 0}
-              >
-                {generating ? 'AI ले पाठयोजना बनाउँदैछ...' : '✨ पुस्तकबाट AI पाठयोजना बनाउनुहोस्'}
+              <button type="button" onClick={()=>setBookFiles([])}
+                disabled={generating}>फाइल हटाउनुहोस्</button>
+
+              <button type="button" onClick={generateLesson}
+                disabled={generating || !bookFiles.length}>
+                {generating ? 'AI ले बनाउँदैछ...' : '✨ पुस्तकबाट AI पाठयोजना बनाउनुहोस्'}
               </button>
             </div>
 
-            {fields.map(([k,l])=>(
+            {fields.map(([k,label])=>(
               <label className="wide" key={k}>
-                {l}
+                {label}
                 {[
-                  'learning_outcomes',
-                  'materials',
-                  'teacher_activities',
-                  'student_activities',
-                  'assessment',
-                  'homework'
+                  'learning_outcomes','materials','teacher_activities',
+                  'student_activities','assessment','homework'
                 ].includes(k)
-                  ? (
-                    <textarea
-                      rows="3"
-                      value={form[k]}
+                  ? <textarea rows="3" value={form[k]}
+                      onChange={e=>setForm({...form,[k]:e.target.value})} />
+                  : <input value={form[k]}
                       onChange={e=>setForm({...form,[k]:e.target.value})}
-                    />
-                  )
-                  : (
-                    <input
-                      value={form[k]}
-                      onChange={e=>setForm({...form,[k]:e.target.value})}
-                      required={k==='lesson_title'}
-                    />
-                  )
+                      required={k==='lesson_title'} />
                 }
               </label>
             ))}
           </div>
 
-          <button type="submit">
-            पाठयोजना सुरक्षित गर्नुहोस्
-          </button>
+          <button type="submit">पाठयोजना सुरक्षित गर्नुहोस्</button>
+          {editing && (
+            <button type="button" onClick={()=>{
+              setEditing(null)
+              setForm(blank)
+            }}>सम्पादन रद्द गर्नुहोस्</button>
+          )}
         </form>
-
         <p>{message}</p>
       </section>
 
@@ -628,17 +726,11 @@ export default function App() {
               setEditing(p.id)
               setBookFiles([])
               setMessage('')
-            }}>
-              Edit
-            </button>
+              window.scrollTo({top:0,behavior:'smooth'})
+            }}>Edit</button>
 
-            <button onClick={()=>printPlan(p)}>
-              🖨️ Print / PDF
-            </button>
-
-            <button onClick={()=>remove(p.id)}>
-              Delete
-            </button>
+            <button onClick={()=>printPlan(p)}>🖨️ Print / PDF</button>
+            <button onClick={()=>remove(p.id)}>Delete</button>
           </article>
         ))}
       </section>
