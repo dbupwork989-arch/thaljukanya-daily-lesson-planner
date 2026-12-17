@@ -20,7 +20,7 @@ const subjects = [
 ]
 
 const blank = {
-  plan_date: new Date().toISOString().slice(0,10),
+  plan_date: new Date().toISOString().slice(0, 10),
   grade: '१',
   subject: 'नेपाली',
   period: '',
@@ -35,7 +35,6 @@ const blank = {
   homework: ''
 }
 
-// फाइलको नाम र MIME Type बाट वास्तविक प्रकार पहिचान
 function getFileType(file) {
   const name = (file.name || '').toLowerCase()
 
@@ -50,7 +49,6 @@ function getFileType(file) {
   return ''
 }
 
-// फोटोको साइज घटाउने
 function compressImage(file) {
   return new Promise((resolve, reject) => {
     const image = new Image()
@@ -128,7 +126,6 @@ function compressImage(file) {
   })
 }
 
-// फाइललाई Base64 मा पढ्ने
 function readFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -164,22 +161,32 @@ export default function App() {
   const [filterTeacher, setFilterTeacher] = useState('')
   const [filterDate, setFilterDate] = useState('')
 
-  // Login Session जाँच
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    let active = true
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+
+      if (error) {
+        setMessage(error.message)
+        return
+      }
+
       setSession(data.session)
     })
 
     const {
       data: { subscription }
     } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s)
+      if (active) setSession(s)
     })
 
-    return () => subscription.unsubscribe()
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
   }, [])
 
-  // Login भएपछि Data लोड
   useEffect(() => {
     if (session) {
       loadData()
@@ -188,6 +195,7 @@ export default function App() {
       setPlans([])
       setTeacherProfiles([])
       setAllProfiles([])
+      setLoading(false)
     }
   }, [session])
 
@@ -200,7 +208,10 @@ export default function App() {
         data: { user }
       } = await supabase.auth.getUser()
 
-      if (!user) return
+      if (!user) {
+        setProfile(null)
+        return
+      }
 
       const { data: p, error: profileError } = await supabase
         .from('profiles')
@@ -251,7 +262,6 @@ export default function App() {
     }
   }
 
-  // Login
   async function login(e) {
     e.preventDefault()
     setMessage('')
@@ -264,32 +274,24 @@ export default function App() {
     if (error) setMessage(error.message)
   }
 
-  // पुस्तकका फोटो तथा PDF छान्ने
+  // फाइल छान्ने सुविधा
   function selectFiles(fileList) {
     const selected = Array.from(fileList || [])
 
     if (selected.length === 0) {
-      setBookFiles([])
       setMessage('कुनै फाइल छानिएन।')
       return
     }
 
-    // फाइलको प्रकार पहिचान गरी MIME Type मिलाउने
     const normalized = selected.map(file => {
       const type = getFileType(file)
 
-      if (!type) return file
+      if (!type || file.type === type) return file
 
-      if (file.type === type) return file
-
-      return new File(
-        [file],
-        file.name,
-        {
-          type,
-          lastModified: file.lastModified || Date.now()
-        }
-      )
+      return new File([file], file.name, {
+        type,
+        lastModified: file.lastModified || Date.now()
+      })
     })
 
     if (normalized.some(file => !getFileType(file))) {
@@ -325,7 +327,6 @@ export default function App() {
     setMessage(`${normalized.length} वटा फाइल सफलतापूर्वक छानिए।`)
   }
 
-  // AI बाट पाठयोजना बनाउने
   async function generateLesson() {
     if (!bookFiles.length) {
       setMessage('पहिले पुस्तकको फोटो वा PDF छान्नुहोस्।')
@@ -409,7 +410,6 @@ export default function App() {
     }
   }
 
-  // पाठयोजना सुरक्षित गर्ने
   async function save(e) {
     e.preventDefault()
 
@@ -457,7 +457,6 @@ export default function App() {
     }
   }
 
-  // पाठयोजना हटाउने
   async function remove(id) {
     if (!['teacher', 'principal'].includes(profile?.role)) return
 
@@ -479,7 +478,6 @@ export default function App() {
     if (!error) await loadData()
   }
 
-  // पाठयोजना सम्पादन
   function editPlan(p) {
     const editableForm = Object.fromEntries(
       Object.keys(blank).map(k => [k, p[k] ?? ''])
@@ -508,14 +506,11 @@ export default function App() {
     setMessage('')
   }
 
-  // शिक्षकको नाम
   function displayTeacherName(p) {
     const person = allProfiles.find(x => x.id === p.teacher_id)
-
     return person?.full_name || p.teacher_name || 'नाम उपलब्ध छैन'
   }
 
-  // Print / PDF
   function printPlan(p) {
     const w = window.open('', '_blank')
 
@@ -557,9 +552,7 @@ export default function App() {
             line-height: 1.6;
             color: #111;
           }
-          h2, h3, p {
-            text-align: center;
-          }
+          h2, h3, p { text-align: center; }
           table {
             width: 100%;
             border-collapse: collapse;
@@ -580,9 +573,7 @@ export default function App() {
             justify-content: space-between;
             margin-top: 60px;
           }
-          @media print {
-            body { padding: 0; }
-          }
+          @media print { body { padding: 0; } }
         </style>
       </head>
       <body>
@@ -614,7 +605,6 @@ export default function App() {
     w.document.close()
   }
 
-  // पाठयोजना Form का Fields
   const fields = [
     ['period', 'पिरियड'],
     ['unit', 'एकाइ / पाठ'],
@@ -628,7 +618,6 @@ export default function App() {
     ['homework', 'गृहकार्य']
   ]
 
-  // Filter
   const filteredPlans = useMemo(() => {
     return plans.filter(p => {
       const teacherName = p.teacher_name || ''
@@ -664,7 +653,70 @@ export default function App() {
     p.teacher_id === session?.user?.id
   )
 
-  // साझा पाठयोजना Form
+  // फाइल चयन Form बाहिर राखिएको छ
+  function renderFilePicker() {
+    return (
+      <div className="panel">
+        <h3>📚 पुस्तकका पृष्ठबाट AI पाठयोजना बनाउनुहोस्</h3>
+
+        <p>
+          बढीमा ५ वटा फोटो छान्नुहोस्। PDF भने एक्लै छान्नुहोस्।
+        </p>
+
+        <p>
+          फोटोको साइज आफैँ घट्छ। सबै फाइलको अन्तिम साइज ३.५ MB सम्म हुनुपर्छ।
+        </p>
+
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/*,application/pdf,.pdf"
+          multiple
+          disabled={generating}
+          onChange={e => {
+            const selected = Array.from(e.currentTarget.files || [])
+            selectFiles(selected)
+            e.currentTarget.value = ''
+          }}
+        />
+
+        {bookFiles.length > 0 && (
+          <div className="plan">
+            <b>छानिएका फाइलहरू ({bookFiles.length})</b>
+
+            {bookFiles.map((f, i) => (
+              <p key={`${f.name}-${i}`}>
+                {i + 1}. {f.name}
+              </p>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setBookFiles([])
+            setMessage('छानिएका फाइलहरू हटाइयो।')
+          }}
+          disabled={generating || !bookFiles.length}
+        >
+          फाइल हटाउनुहोस्
+        </button>
+
+        <button
+          type="button"
+          onClick={generateLesson}
+          disabled={generating || !bookFiles.length}
+        >
+          {generating
+            ? 'AI ले बनाउँदैछ...'
+            : '✨ पुस्तकबाट AI पाठयोजना बनाउनुहोस्'}
+        </button>
+
+        <p>{message}</p>
+      </div>
+    )
+  }
+
   function renderPlanForm() {
     return (
       <section className="panel">
@@ -672,9 +724,10 @@ export default function App() {
           {editing ? 'पाठयोजना सम्पादन' : 'नयाँ दैनिक पाठयोजना'}
         </h2>
 
+        {renderFilePicker()}
+
         <form onSubmit={save}>
           <div className="grid">
-
             <label>
               मिति
               <input
@@ -714,63 +767,6 @@ export default function App() {
               </select>
             </label>
 
-            {/* पुस्तकको फोटो र PDF */}
-            <div className="wide">
-              <h3>📚 पुस्तकका पृष्ठबाट AI पाठयोजना बनाउनुहोस्</h3>
-
-              <p>
-                एकैपटक बढीमा ५ वटा फोटो छान्नुहोस्।
-                PDF भने एक्लै छान्नुहोस्।
-              </p>
-
-              <p>
-                फोटोको साइज आफैँ घट्छ।
-                सबै फाइलको अन्तिम साइज ३.५ MB सम्म हुनुपर्छ।
-              </p>
-
-              <input
-                type="file"
-                accept="image/*,.pdf,application/pdf"
-                multiple
-                onChange={e => selectFiles(e.target.files)}
-                disabled={generating}
-              />
-
-              {bookFiles.length > 0 && (
-                <div className="plan">
-                  <b>छानिएका फाइलहरू ({bookFiles.length})</b>
-
-                  {bookFiles.map((f, i) => (
-                    <p key={i}>
-                      {i + 1}. {f.name}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setBookFiles([])
-                  setMessage('छानिएका फाइलहरू हटाइयो।')
-                }}
-                disabled={generating}
-              >
-                फाइल हटाउनुहोस्
-              </button>
-
-              <button
-                type="button"
-                onClick={generateLesson}
-                disabled={generating || !bookFiles.length}
-              >
-                {generating
-                  ? 'AI ले बनाउँदैछ...'
-                  : '✨ पुस्तकबाट AI पाठयोजना बनाउनुहोस्'}
-              </button>
-            </div>
-
-            {/* पाठयोजनाका अन्य विवरण */}
             {fields.map(([k, label]) => (
               <label className="wide" key={k}>
                 {label}
@@ -782,26 +778,23 @@ export default function App() {
                   'student_activities',
                   'assessment',
                   'homework'
-                ].includes(k)
-                  ? (
-                    <textarea
-                      rows="3"
-                      value={form[k]}
-                      onChange={e =>
-                        setForm({ ...form, [k]: e.target.value })
-                      }
-                    />
-                  )
-                  : (
-                    <input
-                      value={form[k]}
-                      onChange={e =>
-                        setForm({ ...form, [k]: e.target.value })
-                      }
-                      required={k === 'lesson_title'}
-                    />
-                  )
-                }
+                ].includes(k) ? (
+                  <textarea
+                    rows="3"
+                    value={form[k]}
+                    onChange={e =>
+                      setForm({ ...form, [k]: e.target.value })
+                    }
+                  />
+                ) : (
+                  <input
+                    value={form[k]}
+                    onChange={e =>
+                      setForm({ ...form, [k]: e.target.value })
+                    }
+                    required={k === 'lesson_title'}
+                  />
+                )}
               </label>
             ))}
           </div>
@@ -822,7 +815,6 @@ export default function App() {
     )
   }
 
-  // मेरा पाठयोजनाहरू
   function renderMyPlans() {
     return (
       <section className="panel">
@@ -836,29 +828,18 @@ export default function App() {
           <article className="plan" key={p.id}>
             <div>
               <b>{p.lesson_title || 'शीर्षक छैन'}</b>
-              <p>
-                कक्षा {p.grade} · {p.subject} · {p.plan_date}
-              </p>
+              <p>कक्षा {p.grade} · {p.subject} · {p.plan_date}</p>
             </div>
 
-            <button onClick={() => editPlan(p)}>
-              Edit
-            </button>
-
-            <button onClick={() => printPlan(p)}>
-              🖨️ Print / PDF
-            </button>
-
-            <button onClick={() => remove(p.id)}>
-              Delete
-            </button>
+            <button onClick={() => editPlan(p)}>Edit</button>
+            <button onClick={() => printPlan(p)}>🖨️ Print / PDF</button>
+            <button onClick={() => remove(p.id)}>Delete</button>
           </article>
         ))}
       </section>
     )
   }
 
-  // Login Page
   if (!session) {
     return (
       <main className="wrap login">
@@ -887,9 +868,7 @@ export default function App() {
               />
             </label>
 
-            <button type="submit">
-              Login गर्नुहोस्
-            </button>
+            <button type="submit">Login गर्नुहोस्</button>
           </form>
 
           <p>{message}</p>
@@ -898,7 +877,6 @@ export default function App() {
     )
   }
 
-  // Loading Page
   if (loading || !profile) {
     return (
       <main className="wrap">
@@ -910,16 +888,13 @@ export default function App() {
     )
   }
 
-  // PRINCIPAL DASHBOARD
   if (profile.role === 'principal') {
     return (
       <main className="wrap">
         <header>
           <div>
             <h1>📘 प्रधानाध्यापक Dashboard</h1>
-            <p>
-              श्री थलजुकन्या आधारभूत विद्यालय · टक्सार, लमजुङ
-            </p>
+            <p>श्री थलजुकन्या आधारभूत विद्यालय · टक्सार, लमजुङ</p>
             <p>प्रधानाध्यापक: {profile.full_name}</p>
           </div>
 
@@ -936,39 +911,27 @@ export default function App() {
 
           <div className="grid">
             <article className="plan">
-              <div>
-                <h3>कुल शिक्षक</h3>
-                <h2>{teacherProfiles.length}</h2>
-              </div>
+              <h3>कुल शिक्षक</h3>
+              <h2>{teacherProfiles.length}</h2>
             </article>
 
             <article className="plan">
-              <div>
-                <h3>कुल पाठयोजना</h3>
-                <h2>{plans.length}</h2>
-              </div>
+              <h3>कुल पाठयोजना</h3>
+              <h2>{plans.length}</h2>
             </article>
 
             <article className="plan">
-              <div>
-                <h3>पाठयोजना बनाएका शिक्षक</h3>
-                <h2>
-                  {teacherProfiles.filter(
-                    t => teacherPlanCount(t.id) > 0
-                  ).length}
-                </h2>
-              </div>
+              <h3>पाठयोजना बनाएका शिक्षक</h3>
+              <h2>
+                {teacherProfiles.filter(t => teacherPlanCount(t.id) > 0).length}
+              </h2>
             </article>
 
             <article className="plan">
-              <div>
-                <h3>पाठयोजना नबनाएका शिक्षक</h3>
-                <h2>
-                  {teacherProfiles.filter(
-                    t => teacherPlanCount(t.id) === 0
-                  ).length}
-                </h2>
-              </div>
+              <h3>पाठयोजना नबनाएका शिक्षक</h3>
+              <h2>
+                {teacherProfiles.filter(t => teacherPlanCount(t.id) === 0).length}
+              </h2>
             </article>
           </div>
         </section>
@@ -978,25 +941,19 @@ export default function App() {
 
           {teacherProfiles.map(t => (
             <article className="plan" key={t.id}>
-              <div>
-                <b>{t.full_name || 'नाम उपलब्ध छैन'}</b>
-
-                <p>{teacherPlanCount(t.id)} वटा पाठयोजना</p>
-
-                <p>
-                  {teacherPlanCount(t.id) > 0
-                    ? 'पाठयोजना बनाएको'
-                    : 'अहिलेसम्म पाठयोजना बनाएको छैन'}
-                </p>
-              </div>
+              <b>{t.full_name || 'नाम उपलब्ध छैन'}</b>
+              <p>{teacherPlanCount(t.id)} वटा पाठयोजना</p>
+              <p>
+                {teacherPlanCount(t.id) > 0
+                  ? 'पाठयोजना बनाएको'
+                  : 'अहिलेसम्म पाठयोजना बनाएको छैन'}
+              </p>
             </article>
           ))}
         </section>
 
         <section className="panel">
-          <h2>
-            📚 सबै शिक्षकका पाठयोजनाहरू ({filteredPlans.length})
-          </h2>
+          <h2>📚 सबै शिक्षकका पाठयोजनाहरू ({filteredPlans.length})</h2>
 
           <div className="grid">
             <label className="wide">
@@ -1015,11 +972,8 @@ export default function App() {
                 onChange={e => setFilterTeacher(e.target.value)}
               >
                 <option value="">सबै शिक्षक</option>
-
                 {teacherProfiles.map(t => (
-                  <option key={t.id} value={t.id}>
-                    {t.full_name}
-                  </option>
+                  <option key={t.id} value={t.id}>{t.full_name}</option>
                 ))}
               </select>
             </label>
@@ -1031,10 +985,7 @@ export default function App() {
                 onChange={e => setFilterGrade(e.target.value)}
               >
                 <option value="">सबै कक्षा</option>
-
-                {grades.map(g => (
-                  <option key={g}>{g}</option>
-                ))}
+                {grades.map(g => <option key={g}>{g}</option>)}
               </select>
             </label>
 
@@ -1045,10 +996,7 @@ export default function App() {
                 onChange={e => setFilterSubject(e.target.value)}
               >
                 <option value="">सबै विषय</option>
-
-                {subjects.map(s => (
-                  <option key={s}>{s}</option>
-                ))}
+                {subjects.map(s => <option key={s}>{s}</option>)}
               </select>
             </label>
 
@@ -1078,21 +1026,11 @@ export default function App() {
 
           {filteredPlans.map(p => (
             <article className="plan" key={p.id}>
-              <div>
-                <b>{p.lesson_title || 'शीर्षक छैन'}</b>
-
-                <p>शिक्षक: {displayTeacherName(p)}</p>
-
-                <p>
-                  कक्षा {p.grade} · {p.subject} · {p.plan_date}
-                </p>
-
-                <p>पिरियड: {p.period || '-'}</p>
-              </div>
-
-              <button onClick={() => printPlan(p)}>
-                🖨️ Print / PDF
-              </button>
+              <b>{p.lesson_title || 'शीर्षक छैन'}</b>
+              <p>शिक्षक: {displayTeacherName(p)}</p>
+              <p>कक्षा {p.grade} · {p.subject} · {p.plan_date}</p>
+              <p>पिरियड: {p.period || '-'}</p>
+              <button onClick={() => printPlan(p)}>🖨️ Print / PDF</button>
             </article>
           ))}
         </section>
@@ -1102,20 +1040,13 @@ export default function App() {
     )
   }
 
-  // TEACHER DASHBOARD
   return (
     <main className="wrap">
       <header>
         <div>
           <h1>📘 थलजुकन्या दैनिक पाठयोजना</h1>
-
-          <p>
-            श्री थलजुकन्या आधारभूत विद्यालय · टक्सार, लमजुङ
-          </p>
-
-          <p>
-            शिक्षक: {profile.full_name || session.user.email}
-          </p>
+          <p>श्री थलजुकन्या आधारभूत विद्यालय · टक्सार, लमजुङ</p>
+          <p>शिक्षक: {profile.full_name || session.user.email}</p>
         </div>
 
         <button onClick={() => supabase.auth.signOut()}>
